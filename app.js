@@ -1532,7 +1532,13 @@ function effectCard(key, date, { title, sub = '', tools = '' } = {}) {
   const r = measure(key, date, N);
   const max = Math.max(1, ...r.days.map((d) => r.tgt[d] || 0));
   const chart = `<div class="eff-chart" role="img" aria-label="일별 건수, 기준일 ${md(r.sKey)}">${r.days.map((d) => `${d === r.sKey ? '<span class="eff-line" aria-hidden="true"></span>' : ''}<span class="eff-bar ${d >= r.sKey ? 'after' : ''}" style="height:${Math.max(2, ((r.tgt[d] || 0) / max) * 100)}%" title="${md(d)} ${n(r.tgt[d] || 0)}건"></span>`).join('')}${r.days.at(-1) < r.sKey ? '<span class="eff-line" aria-hidden="true"></span>' : ''}</div>
-    <div class="eff-axis"><span>${r.days.length ? md(r.days[0]) : ''}</span><span class="eff-mark">기준일 ${md(r.sKey)}</span><span>${r.days.length ? md(r.days.at(-1)) : ''}</span></div>`;
+    ${(() => {
+      // 기준일 글자는 점선 위치(기준일 전 날 수 ÷ 전체 날 수)에 붙인다. 양 끝에 가까우면 끝 날짜와 겹치지 않게 그쪽 날짜는 숨긴다.
+      const pos = r.days.length ? (r.days.filter((d) => d < r.sKey).length / r.days.length) * 100 : 100;
+      const edge = pos > 85 ? 'end' : pos < 15 ? 'start' : '';
+      return `<div class="eff-axis"><span>${r.days.length && edge !== 'start' ? md(r.days[0]) : ''}</span><span>${r.days.length && edge !== 'end' ? md(r.days.at(-1)) : ''}</span>
+        <span class="eff-mark ${edge}" style="left:${pos}%">기준일 ${md(r.sKey)}</span></div>`;
+    })()}`;
   const note = !r.afterDays ? '<p class="note">기준일 이후 하루가 다 지나야 결과가 보여요. 날이 지나면 자동으로 채워져요.</p>'
     : r.afterDays < N ? `<p class="note">기준일 이후 아직 ${r.afterDays}일만 지났어요. ${N}일이 될 때까지 매일 자동으로 갱신돼요.</p>` : '';
   return card(title || esc(targetLabel(key)), sub, `

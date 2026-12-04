@@ -468,6 +468,9 @@ button.hbar:hover, .store-row:hover { background: var(--tint); }
 .eff-bar { flex: 1 1 0; min-width: 2px; background: var(--line); border-radius: 3px 3px 0 0; }
 .eff-bar.after { background: var(--ink); }
 .eff-line { width: 0; align-self: stretch; border-left: 2px dashed var(--mid); margin: 0 3px; }
-.eff-axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--soft); }
+.eff-axis { position: relative; display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--soft); min-height: 16px; }
+.eff-axis .eff-mark { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+.eff-axis .eff-mark.end { transform: translateX(-100%); } /* 오른쪽 끝이면 점선 왼쪽으로 붙인다 */
+.eff-axis .eff-mark.start { transform: none; }
 .eff-mark { color: var(--ink); font-weight: 600; }
 @media (max-width: 860px) { .eff-fields { grid-template-columns: minmax(0, 1fr); } .eff-nums { grid-template-columns: minmax(0, 1fr); } }
