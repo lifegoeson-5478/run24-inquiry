@@ -246,7 +246,7 @@ function unitOf(r = S.range) {
   const [f, t] = rangeSpan(r), days = Math.round((t - f) / 86_400_000); // 직접 설정: 고른 날짜 수
   return days <= 1 ? 'hour' : days <= 7 ? 'day' : days <= 60 ? 'week' : days <= 180 ? 'half' : 'month';
 }
-const VIEWS = ['group', 'type', 'store', 'all'];
+const VIEWS = ['group', 'type', 'store', 'all', 'effects'];
 
 function readHash() {
   let hash = location.hash;
@@ -347,6 +347,7 @@ function renderNav() {
   nav.innerHTML = ADMIN_PAGE
     ? `<a class="nav-item" href="./">대시보드</a><span class="nav-item on">관리자</span>`
     : `${item('대시보드', 'data-nav="home"', here('home') || here('all'))}
+       ${item('효과 확인', 'data-nav="effects"', here('effects'))}
        <p class="nav-head">유형 묶음</p>
        ${S.groupOrder.map((g) => item(`<i class="dot" style="background:${groupColor(g)}"></i>${esc(groupLabel(g))}`, `data-group="${esc(g)}"`,
          here('group', g) || (S.view === 'type' && groupOf(S.key) === g))).join('')}
@@ -535,7 +536,7 @@ function render() {
   const viewEl = document.getElementById('view');
   const play = S.animateNext && !REDUCED_MOTION; S.animateNext = false;
   viewEl?.classList.remove('enter'); // 다시 그릴 때(요약 도착 등)는 모션을 처음부터 반복하지 않는다
-  if (S.view === 'home') renderHome(); else renderDetail();
+  if (S.view === 'home') renderHome(); else if (S.view === 'effects') renderEffects(); else renderDetail();
   if (play) playEntrance(viewEl);
   S.revealFrom = null;
   const visible = [...document.querySelectorAll('.chat[data-id]')].map((li) => ({ id: li.dataset.id }));
@@ -1452,6 +1453,180 @@ async function reloadActions() {
   const { data } = await db.from('actions').select('id, device_type, acted_on, note, created_by').order('acted_on');
   S.actions = data || [];
   render();
+}
+
+
+// ── 효과 확인: 기준일 전후 N일 동안 특정 상담이 얼마나 줄었는지
+// 대상 키: 'g:묶음' / 't:묶음|대상|문제'(개선 과제 항목) / 세부 유형 태그. 저장은 actions 표(device_type = 대상 키)를 같이 쓴다.
+const EFFECT_DAYS = [7, 14, 28];
+const EFF = { key: '', date: todayKst(), note: '', n: 14 };
+
+function targetLabel(key) {
+  if (key.startsWith('g:')) return `${groupLabel(key.slice(2))} 전체`;
+  if (key.startsWith('t:')) { const [g, s, p] = key.slice(2).split('|'); return `${groupLabel(g)} › ${s} › ${p}`; }
+  return `${groupLabel(groupOf(key))} › ${tagLabel(key)}`;
+}
+const targetGroup = (key) => (key.startsWith('g:') ? key.slice(2) : key.startsWith('t:') ? key.slice(2).split('|')[0] : groupOf(key));
+function targetMatch(key) {
+  if (key.startsWith('g:')) { const g = key.slice(2); return (c) => c.groups.includes(g); }
+  if (key.startsWith('t:')) {
+    const [g, sName, pName] = key.slice(2).split('|');
+    const list = SUBJECTS[g] || [], x = list.find((s) => s.name === sName), t = x?.problems.find(([l]) => l === pName)?.[1];
+    if (!t) return () => false;
+    return (c) => c.groups.includes(g) && subjectOf(list, c) === x && passes(t, c);
+  }
+  return (c) => c.types.includes(key);
+}
+// 개선 과제 항목은 요약 문장으로 세므로, 그 묶음 요약을 먼저 불러와야 한다
+const targetReady = (key) => !key.startsWith('t:') || textState[targetGroup(key)] === 'done';
+
+// 고를 수 있는 대상: 묶음마다 '전체', 세부 유형, 개선 과제 항목
+function effectTargets() {
+  const recent = countBy(S.chats.filter((c) => c.ms >= Date.now() - 90 * DAY_MS), (c) => c.types);
+  return S.groupOrder.map((g) => ({
+    head: groupLabel(g),
+    items: [
+      ['g:' + g, `${groupLabel(g)} 전체`],
+      ...Object.keys(recent).filter((t) => groupOf(t) === g && !isParent(t)).map((t) => [t, `세부 유형 · ${tagLabel(t)}`]),
+      ...(SUBJECTS[g] || []).flatMap((x) => x.problems.map(([p]) => [`t:${g}|${x.name}|${p}`, `개선 과제 · ${x.name} › ${p}`])),
+    ],
+  }));
+}
+
+// 기준일 전 N일과 후 N일(아직 덜 지났으면 지난 날까지)의 하루 평균과 전체 중 비중. 진행 중인 오늘은 뺀다.
+function measure(key, date, N) {
+  const start = kstMidnight(date), today = kstMidnight(todayKst());
+  const first = S.chats.length ? kstMidnight(kymd(S.chats[S.chats.length - 1].ms)) : today;
+  const from = Math.max(start - N * DAY_MS, first), to = Math.min(start + N * DAY_MS, today);
+  const days = [];
+  for (let d = from; d < Math.max(to, start); d += DAY_MS) days.push(kymd(d));
+  const sKey = kymd(start), m = targetMatch(key), tgt = {}, tot = {};
+  for (const c of S.chats) {
+    if (c.ms < from || c.ms >= to) continue;
+    tot[c.day] = (tot[c.day] || 0) + 1;
+    if (m(c)) tgt[c.day] = (tgt[c.day] || 0) + 1;
+  }
+  const part = (o, after) => days.filter((d) => (after ? d >= sKey : d < sKey)).reduce((s, d) => s + (o[d] || 0), 0);
+  const beforeDays = days.filter((d) => d < sKey).length, afterDays = Math.max(0, Math.round((to - start) / DAY_MS));
+  const bT = part(tgt, false), aT = part(tgt, true), bA = part(tot, false), aA = part(tot, true);
+  return {
+    days, tgt, sKey, beforeDays, afterDays,
+    before: beforeDays ? bT / beforeDays : null, after: afterDays ? aT / afterDays : null,
+    shareB: bA ? bT / bA : null, shareA: aA ? aT / aA : null,
+  };
+}
+
+const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8)}`;
+const pct = (v) => `${(v * 100).toFixed(1)}%`;
+const num1 = (v) => (v >= 100 ? n(Math.round(v)) : v.toFixed(1));
+function changeBadge(b, a) {
+  if (b == null || a == null) return '';
+  if (!b) return a ? '<span class="delta up">새로 생김</span>' : '';
+  const r = a / b - 1, p = Math.round(Math.abs(r) * 100);
+  return p === 0 ? '<span class="delta flat">그대로예요</span>' : r < 0 ? `<span class="delta down">↘ ${p}% 줄었어요</span>` : `<span class="delta up">↗ ${p}% 늘었어요</span>`;
+}
+
+function effectCard(key, date, { title, sub = '', tools = '' } = {}) {
+  const N = EFF.n;
+  if (!targetReady(key)) { loadGroupText(targetGroup(key)); return card(title || esc(targetLabel(key)), '상담 요약을 불러오는 중이에요', skLines(4), { cls: 'span-3', tools }); }
+  const r = measure(key, date, N);
+  const max = Math.max(1, ...r.days.map((d) => r.tgt[d] || 0));
+  const chart = `<div class="eff-chart" role="img" aria-label="일별 건수, 기준일 ${md(r.sKey)}">${r.days.map((d) => `${d === r.sKey ? '<span class="eff-line" aria-hidden="true"></span>' : ''}<span class="eff-bar ${d >= r.sKey ? 'after' : ''}" style="height:${Math.max(2, ((r.tgt[d] || 0) / max) * 100)}%" title="${md(d)} ${n(r.tgt[d] || 0)}건"></span>`).join('')}${r.days.at(-1) < r.sKey ? '<span class="eff-line" aria-hidden="true"></span>' : ''}</div>
+    <div class="eff-axis"><span>${r.days.length ? md(r.days[0]) : ''}</span><span class="eff-mark">기준일 ${md(r.sKey)}</span><span>${r.days.length ? md(r.days.at(-1)) : ''}</span></div>`;
+  const note = !r.afterDays ? '<p class="note">기준일 이후 하루가 다 지나야 결과가 보여요. 날이 지나면 자동으로 채워져요.</p>'
+    : r.afterDays < N ? `<p class="note">기준일 이후 아직 ${r.afterDays}일만 지났어요. ${N}일이 될 때까지 매일 자동으로 갱신돼요.</p>` : '';
+  return card(title || esc(targetLabel(key)), sub, `
+    <div class="eff-nums">
+      <div class="eff-num"><span class="eff-k">하루 평균</span><b>${r.before == null ? '-' : num1(r.before)}건 → ${r.after == null ? '-' : num1(r.after)}건</b>${changeBadge(r.before, r.after)}</div>
+      <div class="eff-num"><span class="eff-k">전체 상담 중 비중</span><b>${r.shareB == null ? '-' : pct(r.shareB)} → ${r.shareA == null ? '-' : pct(r.shareA)}</b>${changeBadge(r.shareB, r.shareA)}</div>
+      <div class="eff-num"><span class="eff-k">비교한 기간</span><b>전 ${r.beforeDays}일 · 후 ${r.afterDays}일</b><span class="eff-hint">진행 중인 오늘은 빼요</span></div>
+    </div>
+    ${chart}${note}`, { cls: 'span-3 effect', tools });
+}
+
+function renderEffects() {
+  const view = document.getElementById('view');
+  const updated = S.sync?.last_synced_at ? kst(S.sync.last_synced_at, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '-';
+  const groups = effectTargets();
+  const saved = S.actions.slice().sort((a, b) => (a.acted_on < b.acted_on ? 1 : -1));
+  view.innerHTML = `
+    <div class="page-head">
+      <div><h1>효과 확인</h1><p class="page-sub">자동 답변이나 개선 조치를 한 날을 기준으로, 상담원에게 넘어온 상담이 얼마나 줄었는지 비교해요</p></div>
+      <div class="page-tools"><span class="updated">${updated} 갱신</span>
+        <div class="seg" role="group" aria-label="비교 기간">${EFFECT_DAYS.map((d) => `<button type="button" class="${EFF.n === d ? 'on' : ''}" data-n="${d}">전후 ${d}일</button>`).join('')}</div></div>
+    </div>
+    ${S.sync?.last_error ? `<p class="warn">최근 갱신에 실패해서 숫자가 최신이 아닐 수 있어요. (${esc(S.sync.last_error)})</p>` : ''}
+    <div class="cards">
+      ${card('새로 확인하기', '무엇이, 언제부터 줄었는지 고르면 바로 아래에 결과가 보여요. 저장하면 팀원들도 같이 볼 수 있어요', `
+        <div class="eff-fields">
+          <div class="eff-field eff-field-target"><span>대상</span>
+            <div class="menu-wrap" id="eff-wrap">
+              <button type="button" id="eff-btn" class="range-btn eff-target" aria-haspopup="dialog" aria-expanded="false">${EFF.key ? esc(targetLabel(EFF.key)) : '<span class="muted">대상을 골라 주세요</span>'}<span aria-hidden="true">⌄</span></button>
+              <div class="picker eff-picker" id="eff-picker" role="dialog" aria-label="대상 고르기" hidden>
+                <input type="search" class="pk-search" placeholder="이름으로 찾기 (예: 일정 문의)" aria-label="대상 이름으로 찾기">
+                <div class="pk-list" role="listbox">${groups.map((g) => `<div class="pk-group"><p class="pk-head">${esc(g.head)}</p>${g.items.map(([k, l]) => `<button type="button" class="pk-item ${EFF.key === k ? 'on' : ''}" role="option" data-key="${esc(k)}" data-label="${esc(l)}"><span class="pk-label">${esc(l)}</span><span></span><span class="pk-check" aria-hidden="true">${EFF.key === k ? '✓' : ''}</span></button>`).join('')}</div>`).join('')}<p class="pk-empty" hidden>찾는 대상이 없어요</p></div>
+              </div>
+            </div></div>
+          <label class="eff-field"><span>기준일</span><input type="date" id="eff-date" value="${esc(EFF.date)}" max="${todayKst()}"></label>
+          <label class="eff-field eff-field-note"><span>메모</span><input type="text" id="eff-note" maxlength="200" value="${esc(EFF.note)}" placeholder="예: 일정 문의 자동 답변 시작"></label>
+          <button class="btn primary" id="eff-save" type="button" ${EFF.key ? '' : 'disabled'}>저장</button>
+        </div>
+        <p class="form-msg" id="eff-msg" role="alert" hidden></p>`, { cls: 'span-3' })}
+      ${EFF.key ? effectCard(EFF.key, EFF.date, { sub: `미리 보기 · 기준일 ${esc(EFF.date)}` }) : ''}
+      ${saved.length ? `<h2 class="eff-section">저장한 확인 ${n(saved.length)}건</h2>` : ''}
+      ${saved.map((a) => effectCard(a.device_type, a.acted_on, {
+        sub: `기준일 ${esc(a.acted_on)}${a.note ? ` · ${esc(a.note)}` : ''} · ${esc(a.created_by.split('@')[0])}`,
+        tools: a.created_by === S.email ? `<button class="linkish" data-del="${a.id}">삭제</button>` : '',
+      })).join('')}
+    </div>`;
+  bindEffects(view);
+}
+
+function bindEffects(view) {
+  for (const b of view.querySelectorAll('[data-n]')) b.onclick = () => { EFF.n = Number(b.dataset.n); S.animateNext = false; render(); };
+  view.querySelector('#eff-date').onchange = (e) => { if (e.target.value) { EFF.date = e.target.value; S.animateNext = false; render(); } };
+  view.querySelector('#eff-note').oninput = (e) => { EFF.note = e.target.value; };
+  // 대상 고르기 창
+  const wrap = view.querySelector('#eff-wrap'), btn = wrap.querySelector('#eff-btn'), pk = wrap.querySelector('#eff-picker'), search = pk.querySelector('.pk-search');
+  const outside = (e) => { if (!wrap.contains(e.target)) close(false); };
+  const esc2 = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const open = () => {
+    pk.hidden = false; btn.setAttribute('aria-expanded', 'true'); wrap.classList.add('is-open');
+    search.value = ''; filter(); search.focus({ preventScroll: true });
+    setTimeout(() => document.addEventListener('pointerdown', outside), 0); document.addEventListener('keydown', esc2);
+  };
+  const close = (back = true) => {
+    pk.hidden = true; btn.setAttribute('aria-expanded', 'false'); wrap.classList.remove('is-open');
+    document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', esc2);
+    if (back) btn.focus({ preventScroll: true });
+  };
+  const filter = () => {
+    const q = search.value.trim();
+    for (const g of pk.querySelectorAll('.pk-group')) {
+      let any = false;
+      for (const it of g.querySelectorAll('.pk-item')) { const hit = !q || it.dataset.label.includes(q) || g.querySelector('.pk-head').textContent.includes(q); it.hidden = !hit; any ||= hit; }
+      g.hidden = !any;
+    }
+    pk.querySelector('.pk-empty').hidden = !!pk.querySelector('.pk-item:not([hidden])');
+  };
+  btn.onclick = (e) => (pk.hidden ? open() : close(!e.detail));
+  search.oninput = filter;
+  pk.onclick = (e) => { const it = e.target.closest('.pk-item'); if (!it) return; EFF.key = it.dataset.key; close(false); S.animateNext = false; render(); };
+  // 저장·삭제
+  view.querySelector('#eff-save').onclick = async (e) => {
+    const msg = view.querySelector('#eff-msg');
+    e.target.disabled = true;
+    const { error } = await db.from('actions').insert({ device_type: EFF.key, acted_on: EFF.date, note: EFF.note.trim() });
+    if (error) { e.target.disabled = false; msg.textContent = '저장하지 못했어요: ' + error.message; msg.hidden = false; return; }
+    EFF.key = ''; EFF.note = '';
+    await reloadActions();
+  };
+  for (const b of view.querySelectorAll('[data-del]')) b.onclick = async () => {
+    if (!confirm('이 확인 기록을 삭제할까요?')) return;
+    const { error } = await db.from('actions').delete().eq('id', Number(b.dataset.del));
+    if (error) { alert('삭제하지 못했어요: ' + error.message); return; }
+    await reloadActions();
+  };
 }
 
 // ── 관리자 페이지: 관리자 추가·삭제

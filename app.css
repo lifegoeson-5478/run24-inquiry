@@ -446,3 +446,28 @@ button.hbar:hover, .store-row:hover { background: var(--tint); }
 .urgent .tip { left: auto; right: -4px; } /* 오른쪽 끝이라 왼쪽으로 펼친다 */
 .urgent .tip::before { left: auto; right: 14px; }
 .main { overflow-x: clip; } /* 숨어 있는 말풍선이 가로 스크롤을 만들지 않게 */
+
+/* 효과 확인 */
+.seg { display: inline-flex; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: none; font: inherit; font-size: 13px; color: var(--mid); padding: 5px 10px; border-radius: 7px; cursor: pointer; }
+.seg button.on { background: var(--ink); color: var(--card); font-weight: 600; }
+.seg button:hover:not(.on) { background: var(--tint); color: var(--ink); }
+.eff-fields { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(140px, 0.8fr) minmax(0, 1.6fr) auto; gap: 12px; align-items: end; }
+.eff-field { display: grid; gap: 6px; min-width: 0; }
+.eff-field > span { font-size: 12px; color: var(--mid); }
+.eff-field input { font: inherit; font-size: 14px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--ink); min-width: 0; }
+.eff-target { width: 100%; justify-content: space-between; min-height: 38px; }
+.eff-target > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker.eff-picker { top: calc(100% + 6px); left: 0; right: auto; width: min(460px, calc(100vw - 32px)); }
+.eff-section { grid-column: 1 / -1; margin: 12px 0 0; font-size: 15px; font-weight: 700; }
+.eff-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.eff-num { display: grid; gap: 6px; align-content: start; padding: 12px 14px; background: var(--tint); border-radius: 12px; }
+.eff-num b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.eff-k, .eff-hint { font-size: 12px; color: var(--mid); }
+.eff-chart { display: flex; align-items: flex-end; gap: 2px; height: 120px; }
+.eff-bar { flex: 1 1 0; min-width: 2px; background: var(--line); border-radius: 3px 3px 0 0; }
+.eff-bar.after { background: var(--ink); }
+.eff-line { width: 0; align-self: stretch; border-left: 2px dashed var(--mid); margin: 0 3px; }
+.eff-axis { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--soft); }
+.eff-mark { color: var(--ink); font-weight: 600; }
+@media (max-width: 860px) { .eff-fields { grid-template-columns: minmax(0, 1fr); } .eff-nums { grid-template-columns: minmax(0, 1fr); } }
