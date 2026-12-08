@@ -373,7 +373,7 @@ async function loadData() {
   if (cErr) loadFail(cErr);
   let got = 0;
   const pages = await pool(Array.from({ length: Math.ceil((count || 0) / 1000) }, (_, k) => async () => {
-    const { data, error } = await db.from('chat_list').select('chat_id, channel_id, opened_at, store, estimated, device_type')
+    const { data, error } = await db.from('chat_list').select('chat_id, channel_id, opened_at, store, estimated, device_type, agent_replied')
       .order('opened_at', { ascending: false }).order('chat_id').order('device_type').range(k * 1000, k * 1000 + 999);
     if (error) loadFail(error);
     got += data.length;
@@ -393,7 +393,7 @@ async function loadData() {
     if (!c) {
       const p = kparts(new Date(r.opened_at));
       c = { id: r.chat_id, channel_id: r.channel_id, opened_at: r.opened_at, ms: Date.parse(r.opened_at), store: r.store || NO_STORE,
-        types: [], groups: [], estimated: false, period: periodOfParts(p), month: `${p.y}-${p.m}`, day: dayOfParts(p), hour: hourOfParts(p), week: mondayOf(p), wd: p.wd, h: p.h };
+        types: [], groups: [], estimated: false, agent: r.agent_replied, period: periodOfParts(p), month: `${p.y}-${p.m}`, day: dayOfParts(p), hour: hourOfParts(p), week: mondayOf(p), wd: p.wd, h: p.h };
       byId.set(r.chat_id, c);
     }
     const tag = normalizeTag(r.device_type);
@@ -1494,6 +1494,7 @@ function effectTargets() {
 }
 
 // 기준일 전 N일과 후 N일(아직 덜 지났으면 지난 날까지)의 하루 평균과 전체 중 비중. 진행 중인 오늘은 뺀다.
+// 상담사가 응대하지 않은 상담(ALF만 답하고 상담사는 태그만 붙임 등, agent === false)은 대상·전체 모두에서 뺀다. 아직 모름(null)은 센다.
 function measure(key, date, N) {
   const start = kstMidnight(date), today = kstMidnight(todayKst());
   const first = S.chats.length ? kstMidnight(kymd(S.chats[S.chats.length - 1].ms)) : today;
@@ -1502,7 +1503,7 @@ function measure(key, date, N) {
   for (let d = from; d < Math.max(to, start); d += DAY_MS) days.push(kymd(d));
   const sKey = kymd(start), m = targetMatch(key), tgt = {}, tot = {};
   for (const c of S.chats) {
-    if (c.ms < from || c.ms >= to) continue;
+    if (c.ms < from || c.ms >= to || c.agent === false) continue;
     tot[c.day] = (tot[c.day] || 0) + 1;
     if (m(c)) tgt[c.day] = (tgt[c.day] || 0) + 1;
   }
@@ -1545,7 +1546,7 @@ function effectCard(key, date, { title, sub = '', tools = '' } = {}) {
     <div class="eff-nums">
       <div class="eff-num"><span class="eff-k">하루 평균</span><b>${r.before == null ? '-' : num1(r.before)}건 → ${r.after == null ? '-' : num1(r.after)}건</b>${changeBadge(r.before, r.after)}</div>
       <div class="eff-num"><span class="eff-k">전체 상담 중 비중</span><b>${r.shareB == null ? '-' : pct(r.shareB)} → ${r.shareA == null ? '-' : pct(r.shareA)}</b>${changeBadge(r.shareB, r.shareA)}</div>
-      <div class="eff-num"><span class="eff-k">비교한 기간</span><b>전 ${r.beforeDays}일 · 후 ${r.afterDays}일</b><span class="eff-hint">진행 중인 오늘은 빼요</span></div>
+      <div class="eff-num"><span class="eff-k">비교한 기간</span><b>전 ${r.beforeDays}일 · 후 ${r.afterDays}일</b><span class="eff-hint">진행 중인 오늘과 상담사가 응대하지 않은 상담은 빼요</span></div>
     </div>
     ${chart}${note}`, { cls: 'span-3 effect', tools });
 }
