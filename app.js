@@ -381,11 +381,13 @@ async function loadData() {
     return data;
   }));
   const rows = pages.flat();
-  const [{ data: sync }, { data: actions }] = await Promise.all([
+  const [{ data: sync }, { data: actions }, { data: orders }] = await Promise.all([
     db.from('sync_state').select('last_synced_at, last_error').maybeSingle(),
     db.from('actions').select('id, device_type, acted_on, note, created_by').order('acted_on'),
+    db.from('daily_orders').select('day, orders'),
   ]);
   S.sync = sync; S.actions = actions || [];
+  S.orders = Object.fromEntries((orders || []).map((r) => [r.day, r.orders])); // 일별 세탁 접수 건수 (효과 확인 보정용)
 
   const byId = new Map(), tags = new Set();
   for (const r of rows) {
@@ -1510,10 +1512,14 @@ function measure(key, date, N) {
   const part = (o, after) => days.filter((d) => (after ? d >= sKey : d < sKey)).reduce((s, d) => s + (o[d] || 0), 0);
   const beforeDays = days.filter((d) => d < sKey).length, afterDays = Math.max(0, Math.round((to - start) / DAY_MS));
   const bT = part(tgt, false), aT = part(tgt, true), bA = part(tot, false), aA = part(tot, true);
+  // 접수 1천 건당: 접수 건수가 있는 날만 분자·분모에 넣는다 (주문량이 늘고 줄어든 만큼 덜어낸다)
+  const od = (after) => days.filter((d) => (after ? d >= sKey : d < sKey) && S.orders?.[d] != null);
+  const perK = (after) => { const ds = od(after), o = ds.reduce((s, d) => s + S.orders[d], 0); return o ? (ds.reduce((s, d) => s + (tgt[d] || 0), 0) / o) * 1000 : null; };
   return {
     days, tgt, sKey, beforeDays, afterDays,
     before: beforeDays ? bT / beforeDays : null, after: afterDays ? aT / afterDays : null,
     shareB: bA ? bT / bA : null, shareA: aA ? aT / aA : null,
+    perKB: perK(false), perKA: perK(true),
   };
 }
 
@@ -1545,6 +1551,7 @@ function effectCard(key, date, { title, sub = '', tools = '' } = {}) {
   return card(title || esc(targetLabel(key)), sub, `
     <div class="eff-nums">
       <div class="eff-num"><span class="eff-k">하루 평균</span><b>${r.before == null ? '-' : num1(r.before)}건 → ${r.after == null ? '-' : num1(r.after)}건</b>${changeBadge(r.before, r.after)}</div>
+      ${r.perKB != null || r.perKA != null ? `<div class="eff-num"><span class="eff-k">세탁 접수 1천 건당</span><b>${r.perKB == null ? '-' : r.perKB.toFixed(1)}건 → ${r.perKA == null ? '-' : r.perKA.toFixed(1)}건</b>${changeBadge(r.perKB, r.perKA)}</div>` : ''}
       <div class="eff-num"><span class="eff-k">전체 상담 중 비중</span><b>${r.shareB == null ? '-' : pct(r.shareB)} → ${r.shareA == null ? '-' : pct(r.shareA)}</b>${changeBadge(r.shareB, r.shareA)}</div>
       <div class="eff-num"><span class="eff-k">비교한 기간</span><b>전 ${r.beforeDays}일 · 후 ${r.afterDays}일</b><span class="eff-hint">진행 중인 오늘과 상담사가 응대하지 않은 상담은 빼요</span></div>
     </div>

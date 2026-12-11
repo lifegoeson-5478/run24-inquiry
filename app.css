@@ -460,7 +460,7 @@ button.hbar:hover, .store-row:hover { background: var(--tint); }
 .eff-target > :first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .picker.eff-picker { top: calc(100% + 6px); left: 0; right: auto; width: min(460px, calc(100vw - 32px)); }
 .eff-section { grid-column: 1 / -1; margin: 12px 0 0; font-size: 15px; font-weight: 700; }
-.eff-nums { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+.eff-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 16px; }
 .eff-num { display: grid; gap: 6px; align-content: start; padding: 12px 14px; background: var(--tint); border-radius: 12px; }
 .eff-num b { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .eff-k, .eff-hint { font-size: 12px; color: var(--mid); }
